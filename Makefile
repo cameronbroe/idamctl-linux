@@ -1,8 +1,7 @@
 # idamctl-linux: install / uninstall (run as root), and developer targets.
 #
-#   sudo make install              everything except the optional parts below
+#   sudo make install              everything except the optional part below
 #   sudo make install-wireplumber  optional: name the node, disable suspend
-#   sudo make install-blacklist-mfi  optional: only if unplug crashes persist
 #   sudo make uninstall
 #   make test
 
@@ -20,7 +19,7 @@ NO_DKMS     ?=
 SUBST = sed -e 's|@PREFIX@|$(PREFIX)|g'
 
 .PHONY: install install-python install-dkms install-system uninstall \
-        install-wireplumber uninstall-wireplumber install-blacklist-mfi \
+        install-wireplumber uninstall-wireplumber \
         check-root test
 
 install: check-root install-python install-dkms install-system
@@ -28,7 +27,8 @@ install: check-root install-python install-dkms install-system
 	@echo "idamctl installed."
 	@echo " - Add yourself to the '$(GROUP)' group (then log in again) to use"
 	@echo "   'idamctl disable' without sudo:  sudo usermod -aG $(GROUP) \$$USER"
-	@echo " - Reboot, or reload snd-usb-audio, to load the patched module."
+	@echo " - Reboot to load the patched snd-usb-audio and to keep"
+	@echo "   apple_mfi_fastcharge (now blacklisted) from binding to Apple devices."
 	@echo " - Then: idamctl enable"
 
 check-root:
@@ -52,6 +52,7 @@ install-dkms: check-root
 
 install-system: check-root
 	install -m 0644 udev/70-idamctl.rules $(UDEVDIR)/70-idamctl.rules
+	install -m 0644 modprobe/idamctl-blacklist-mfi.conf $(MODPROBEDIR)/
 	for u in idam-select@.service idam-release@.service; do \
 		$(SUBST) systemd/$$u > $(UNITDIR)/$$u && chmod 0644 $(UNITDIR)/$$u; done
 	getent group $(GROUP) >/dev/null || groupadd --system $(GROUP)
@@ -79,10 +80,6 @@ install-wireplumber: check-root
 uninstall-wireplumber: check-root
 	rm -f /etc/wireplumber/main.lua.d/51-idamctl.lua \
 	      /etc/wireplumber/wireplumber.conf.d/51-idamctl.conf
-
-install-blacklist-mfi: check-root
-	install -m 0644 modprobe/idamctl-blacklist-mfi.conf $(MODPROBEDIR)/
-	@echo "takes effect after a reboot (or: modprobe -r apple_mfi_fastcharge)"
 
 uninstall: check-root uninstall-wireplumber
 	-dkms status idamctl-snd-usb-audio 2>/dev/null | \
