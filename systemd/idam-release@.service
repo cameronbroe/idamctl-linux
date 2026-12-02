@@ -4,7 +4,7 @@ Description=Switch %i from its IDAM USB configuration back to the normal one
 [Service]
 Type=oneshot
 ExecStart=@PREFIX@/venv/bin/python -m idamctl.root release %i
-TimeoutStartSec=30
+TimeoutStartSec=90
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectHome=yes

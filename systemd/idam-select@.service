@@ -4,7 +4,7 @@ Description=Select the IDAM USB configuration of %i if it was requested
 [Service]
 Type=oneshot
 ExecStart=@PREFIX@/venv/bin/python -m idamctl.root select-if-offered %i
-TimeoutStartSec=30
+TimeoutStartSec=90
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectHome=yes
