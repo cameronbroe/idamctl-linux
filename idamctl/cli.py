@@ -195,8 +195,22 @@ def cmd_enable(args) -> int:
         raise CliError(
             "IDAM is active but no ALSA card appeared: is the patched snd-usb-audio "
             "loaded? Check `modinfo -n snd-usb-audio` and `journalctl -k`.")
+
+    # idam-select may still be working (unbinding apple-mfi-fastcharge and
+    # re-selecting, or recovering usbmuxd); only report once it has finished.
+    unit = f"idam-select@{final.port}.service"
+    wait_for(lambda: not unit_busy(unit), 3 * args.timeout)
+    final = state_of(udid)
+    if not (final and final.idam_active and final.card):
+        raise CliError(f"IDAM was selected but did not stay active; see: journalctl -u {unit}")
     print_active(final)
     return 0
+
+
+def unit_busy(unit: str) -> bool:
+    """True while a systemd unit is starting or stopping."""
+    proc = subprocess.run(["systemctl", "is-active", unit], capture_output=True, text=True)
+    return proc.stdout.strip() in ("activating", "deactivating", "reloading")
 
 
 def run_root(unit_prefix: str, command: str, port: str) -> None:

@@ -12,6 +12,7 @@ UDID = "00008103-001E744E14D3001E"
 @pytest.fixture(autouse=True)
 def fast(monkeypatch):
     monkeypatch.setattr(cli, "POLL", 0.0)
+    monkeypatch.setattr(cli, "unit_busy", lambda unit: False)
 
 
 @pytest.fixture
@@ -144,3 +145,27 @@ def test_run_root_permission_message(monkeypatch):
     monkeypatch.setattr(cli.subprocess, "run", lambda *a, **k: Proc())
     with pytest.raises(cli.CliError, match="`idam`"):
         cli.run_root("idam-select", "select-if-offered", "1-1")
+
+
+def test_enable_waits_for_select_unit_and_detects_revert(fakesys, mux, monkeypatch, capsys):
+    """The card can appear while idam-select is still running and later
+    fails (e.g. usbmuxd restart moves the device back): don't report success."""
+    fakesys.add_device(config="5")
+    fakesys.add_card(4)
+    calls = {"n": 0}
+
+    def busy_then_reverted(unit):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return True
+        UsbDevice("1-1").set_configuration(4)    # service restarted usbmuxd
+        return False
+    monkeypatch.setattr(cli, "unit_busy", busy_then_reverted)
+    # Start from "offered, not selected" so enable goes through idam-select.
+    (fakesys.devices / "1-1/bConfigurationValue").write_text("4\n")
+
+    def run_root(unit, command, port):
+        UsbDevice(port).set_configuration(5)
+    monkeypatch.setattr(cli, "run_root", run_root)
+    assert cli.main(["enable", "--timeout", "1"]) == 1
+    assert "did not stay active" in capsys.readouterr().err
