@@ -18,16 +18,15 @@ import time
 from . import usbdesc, usbmuxd
 from .sysfs import UsbDevice, is_valid_port, same_udid
 
-# apple-mfi-fastcharge is a generic-subclass device driver, so unbinding it
-# makes the kernel unconfigure the device. Two observed failures shape the
-# order of operations:
-#  - unbinding it while usbmuxd has the device attached deadlocks usbmuxd
-#    ("Cannot find device entry while removing USB device");
-#  - leaving it bound through an IDAM session crashed its disconnect path on
-#    unplug (NULL dereference in power_supply_unregister).
-# So: switch to IDAM with it still bound, wait for usbmuxd to drop the device
-# (it does not use the IDAM configuration), then unbind it and select IDAM
-# again. If that unbind crashes too, the fallback is blacklisting the driver.
+# apple-mfi-fastcharge must not be bound when the configuration is switched:
+#  - once the configuration changed under it, its disconnect path (sysfs
+#    unbind or unplug) crashes (NULL dereference in power_supply_unregister),
+#    killing the caller while it holds the device lock, so the port is
+#    wedged until a reboot;
+#  - unbinding it beforehand unconfigures the device under usbmuxd, which
+#    deadlocks usbmuxd ("Cannot find device entry while removing USB device").
+# So idamctl requires the driver to be blacklisted (make install does this)
+# and refuses to switch while it is bound.
 MFI_FASTCHARGE = "apple-mfi-fastcharge"
 
 SETTLE_SECONDS = 2.0     # configuration must be unchanged this long (usbmuxd done)
@@ -36,8 +35,6 @@ POLL_SECONDS = 0.25
 VERIFY_SECONDS = 2.0
 ATTEMPTS = 3
 USBMUX_ATTACH_TIMEOUT = 10.0
-USBMUX_DROP_TIMEOUT = 10.0
-USBMUX_GRACE_SECONDS = 1.0
 USBMUX_RECOVER_TIMEOUT = 10.0
 
 
@@ -71,18 +68,6 @@ def wait_for_usbmuxd(udid: str, timeout: float) -> bool | None:
         time.sleep(POLL_SECONDS)
 
 
-def wait_for_usbmuxd_drop(udid: str, timeout: float) -> bool:
-    """Poll until usbmuxd answers without listing the device (or isn't running)."""
-    deadline = time.monotonic() + timeout
-    while True:
-        seen = usbmuxd_sees(udid)
-        if seen is False or (seen is None and not usbmuxd_active()):
-            return True
-        if time.monotonic() >= deadline:
-            return False
-        time.sleep(POLL_SECONDS)
-
-
 def ensure_usbmuxd_alive(port: str) -> bool:
     """Restart usbmuxd if it is running but no longer answers.
 
@@ -110,25 +95,6 @@ def wait_until_settled(dev: UsbDevice) -> bool:
             return True
         time.sleep(POLL_SECONDS)
     return dev.exists()
-
-
-def detach_mfi_fastcharge(dev: UsbDevice, value: int) -> bool:
-    """With the device already on `value`, unbind apple-mfi-fastcharge safely.
-
-    Waits until usbmuxd no longer has the device, unbinds the driver (which
-    unconfigures the device) and selects `value` again.
-    """
-    if dev.driver() != MFI_FASTCHARGE:
-        return True
-    log(f"{dev.port}: waiting for usbmuxd to drop the device before unbinding {MFI_FASTCHARGE}")
-    if not wait_for_usbmuxd_drop(dev.udid, USBMUX_DROP_TIMEOUT):
-        log(f"{dev.port}: usbmuxd still has the device; leaving {MFI_FASTCHARGE} bound "
-            "(unbinding now could hang usbmuxd)")
-        return True
-    time.sleep(USBMUX_GRACE_SECONDS)
-    dev.unbind_driver(MFI_FASTCHARGE)
-    log(f"{dev.port}: unbound {MFI_FASTCHARGE} (device unconfigured); selecting {value} again")
-    return switch_to(dev, value)
 
 
 def switch_to(dev: UsbDevice, value: int) -> bool:
@@ -168,6 +134,12 @@ def select_if_offered(port: str) -> int:
         log(f"{port}: IDAM configuration {idam} already active")
         return 0
 
+    if dev.driver() == MFI_FASTCHARGE:
+        log(f"{port}: {MFI_FASTCHARGE} is bound; refusing to switch (it crashes on "
+            "disconnect afterwards). Blacklist apple_mfi_fastcharge (make install "
+            "does this) and reboot.")
+        return 1
+
     log(f"{port}: IDAM configuration {idam} offered; waiting for usbmuxd to settle")
     if not wait_until_settled(dev):
         log(f"{port}: device went away")
@@ -188,9 +160,6 @@ def select_if_offered(port: str) -> int:
 
     ok = switch_to(dev, idam)
     alive = ensure_usbmuxd_alive(port)
-    if ok and alive:
-        ok = detach_mfi_fastcharge(dev, idam)
-        alive = ensure_usbmuxd_alive(port)
     if not alive:
         log(f"{port}: usbmuxd hung during the switch and was restarted, which "
             "put the device back on its normal configuration")

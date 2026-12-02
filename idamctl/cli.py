@@ -163,6 +163,13 @@ def cmd_enable(args) -> int:
         print_active(st)
         return 0
 
+    if dev.driver() == root.MFI_FASTCHARGE:
+        raise CliError(
+            "apple_mfi_fastcharge is bound to this device, and it crashes the kernel "
+            "if the USB configuration changes under it. Blacklist it (`sudo make "
+            "install` does) and reboot, or unplug the device, run `sudo modprobe -r "
+            "apple_mfi_fastcharge` and plug it back in.")
+
     if st.idam is None:
         async def send() -> None:
             if not await wait_for_usbmuxd(udid, args.timeout):
