@@ -51,8 +51,9 @@ def test_plain_plug_in_is_untouched(fakesys):
     assert UsbDevice("1-1").driver() == "apple-mfi-fastcharge"
 
 
-def test_offered_gets_selected(fakesys):
+def test_offered_gets_selected(fakesys, mux):
     fakesys.add_device(config="4", driver="apple-mfi-fastcharge")
+    mux["devices"] = []                 # usbmuxd does not hold the device
     assert root.main(["select-if-offered", "1-1"]) == 0
     assert config() == 5
     assert (fakesys.drivers / "apple-mfi-fastcharge/unbind").read_text() == "1-1"
@@ -117,12 +118,8 @@ def test_select_restarts_hung_usbmuxd_and_reports_failure(fakesys, mux, monkeypa
     assert mux["restarts"] == 1
 
 
-def test_unbind_waits_for_usbmuxd_to_drop_device(fakesys, mux, monkeypatch):
-    """Unbinding mfi-fastcharge unconfigures the device; usbmuxd must finish
-    handling that before the IDAM configuration is selected."""
-    fakesys.add_device(config="4", driver="apple-mfi-fastcharge")
-    monkeypatch.setattr(root, "USBMUX_DROP_TIMEOUT", 5.0)
-    events = []
+def unbind_recorder(monkeypatch, events, drop_after_polls=3):
+    """Record unbind/set events; usbmuxd drops the device a few polls after a switch."""
     polls = {"n": 0}
     real_unbind = UsbDevice.unbind_driver
     real_set = UsbDevice.set_configuration
@@ -133,11 +130,12 @@ def test_unbind_waits_for_usbmuxd_to_drop_device(fakesys, mux, monkeypatch):
             events.append("unbind")
         return done
 
-    def list_after_unbind(timeout=0):
-        if "unbind" in events:
+    def list_usb_udids(timeout=0):
+        if any(e.startswith("set") for e in events):
             polls["n"] += 1
-            if polls["n"] >= 3:          # usbmuxd needs a few polls to drop it
-                events.append("dropped") if "dropped" not in events else None
+            if polls["n"] >= drop_after_polls:
+                if "dropped" not in events:
+                    events.append("dropped")
                 return []
         return ["00008103-001E744E14D3001E"]
 
@@ -146,10 +144,29 @@ def test_unbind_waits_for_usbmuxd_to_drop_device(fakesys, mux, monkeypatch):
         real_set(self, v)
 
     monkeypatch.setattr(UsbDevice, "unbind_driver", unbind)
-    monkeypatch.setattr(usbmuxd, "list_usb_udids", list_after_unbind)
+    monkeypatch.setattr(usbmuxd, "list_usb_udids", list_usb_udids)
     monkeypatch.setattr(UsbDevice, "set_configuration", set_config)
+
+
+def test_mfi_unbound_only_after_switch_and_usbmuxd_drop(fakesys, mux, monkeypatch):
+    """Unbinding mfi-fastcharge while usbmuxd has the device hangs usbmuxd:
+    switch first, wait for usbmuxd to drop the device, then unbind and
+    re-select (the unbind unconfigures the device)."""
+    fakesys.add_device(config="4", driver="apple-mfi-fastcharge")
+    monkeypatch.setattr(root, "USBMUX_DROP_TIMEOUT", 5.0)
+    events = []
+    unbind_recorder(monkeypatch, events)
     assert root.main(["select-if-offered", "1-1"]) == 0
-    assert events == ["unbind", "dropped", "set 5"]
+    assert events == ["set 5", "dropped", "unbind", "set 5"]
+
+
+def test_mfi_left_bound_if_usbmuxd_keeps_device(fakesys, mux, monkeypatch):
+    fakesys.add_device(config="4", driver="apple-mfi-fastcharge")
+    events = []
+    unbind_recorder(monkeypatch, events, drop_after_polls=10**9)
+    assert root.main(["select-if-offered", "1-1"]) == 0
+    assert events == ["set 5"]
+    assert UsbDevice("1-1").driver() == "apple-mfi-fastcharge"
 
 
 def test_select_leaves_healthy_usbmuxd_alone(fakesys, mux):
