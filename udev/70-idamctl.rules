@@ -1,0 +1,7 @@
+# idamctl: when an iOS device (re)appears on USB, let idam-select@ check
+# whether it is offering its IDAM configuration. That only happens after a
+# user ran `idamctl enable`; on a plain plug-in the service exits without
+# touching the device.
+ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", \
+  ATTR{idVendor}=="05ac", ATTR{idProduct}=="12[0-9a-f][0-9a-f]", \
+  TAG+="systemd", ENV{SYSTEMD_WANTS}+="idam-select@%k.service"
