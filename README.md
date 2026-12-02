@@ -37,7 +37,7 @@ IDAM active on iPad (00008103-001E744E14D3001E)
 
 ```sh
 sudo make install
-sudo usermod -aG idam "$USER"       # to run `idamctl disable` without sudo; log in again
+sudo usermod -aG idam "$USER"       # lets idamctl start its root units without sudo; log in again
 sudo reboot                         # or reload snd-usb-audio to load the patched module
 ```
 
@@ -90,8 +90,12 @@ connected.
   until a reboot. idamctl unbinds it before switching. If it still happens,
   `make install-blacklist-mfi`.
 - Any local user who can reach usbmuxd can send the enable request, and the
-  root service then completes it. Only `disable`'s root step is restricted, to
-  the `idam` group.
+  root service then completes it. Starting `idam-select@`/`idam-release@`
+  directly (which `enable` and `disable` do when needed) is limited to the
+  `idam` group.
+- **usbmuxd can hang** if a configuration is selected while it is still
+  handling the previous change. idamctl sequences the switch to avoid this;
+  if it happens anyway, `sudo systemctl restart usbmuxd`.
 
 ## Uninstall
 
