@@ -1,0 +1,80 @@
+diff --git a/sound/usb/format.c b/sound/usb/format.c
+index a9283b2..66c5bad 100644
+--- a/sound/usb/format.c
++++ b/sound/usb/format.c
+@@ -409,6 +409,52 @@ skip_rate:
+ 	return nr_rates;
+ }
+ 
++#define IDAM_RANGE_MAX_TRIPLETS	32
++
++/* Apple iOS devices in Inter-Device Audio (IDAM) mode stall a UAC2
++ * GET RANGE(SAM_FREQ) request unless wLength is exactly the size of the
++ * whole parameter block: both the 2-byte wNumSubRanges probe and an
++ * oversized buffer are stalled.  Try each exact size in turn.  On success,
++ * *datap holds the reply and must be freed by the caller.
++ */
++static int idam_get_rate_ranges(struct snd_usb_audio *chip,
++				struct usb_host_interface *ctrl_intf,
++				int clock, unsigned char **datap,
++				int *nr_triplets)
++{
++	struct usb_device *dev = chip->dev;
++	unsigned char *data;
++	int n, size, ret;
++
++	if (USB_ID_VENDOR(chip->usb_id) != 0x05ac)
++		return -ENODEV;
++
++	for (n = 1; n <= IDAM_RANGE_MAX_TRIPLETS; n++) {
++		size = 2 + 12 * n;
++		data = kzalloc(size, GFP_KERNEL);
++		if (!data)
++			return -ENOMEM;
++
++		ret = snd_usb_ctl_msg(dev, usb_rcvctrlpipe(dev, 0),
++				      UAC2_CS_RANGE,
++				      USB_TYPE_CLASS | USB_RECIP_INTERFACE | USB_DIR_IN,
++				      UAC2_CS_CONTROL_SAM_FREQ << 8,
++				      snd_usb_ctrl_intf(ctrl_intf) | (clock << 8),
++				      data, size);
++		if (ret == size && ((data[1] << 8) | data[0]) == n) {
++			usb_audio_info(chip,
++				"clock %d: IDAM quirk, read %d sample rate range(s) with an exact-size request\n",
++				clock, n);
++			*datap = data;
++			*nr_triplets = n;
++			return 0;
++		}
++		kfree(data);
++	}
++
++	return -EIO;
++}
++
+ /* Line6 Helix series and the Rode Rodecaster Pro don't support the
+  * UAC2_CS_RANGE usb function call. Return a static table of known
+  * clock rates.
+@@ -569,6 +615,14 @@ static int parse_audio_format_rates_v2v3(struct snd_usb_audio *chip,
+ 			      tmp, sizeof(tmp));
+ 
+ 	if (ret < 0) {
++		/* Apple IDAM only answers an exact-size RANGE request */
++		ret = idam_get_rate_ranges(chip, ctrl_intf, clock,
++					   &data, &nr_triplets);
++		if (ret == -ENOMEM)
++			goto err;
++		if (!ret)
++			goto parse;
++
+ 		/* line6 helix devices don't support UAC2_CS_CONTROL_SAM_FREQ call */
+ 		ret_l6 = line6_parse_audio_format_rates_quirk(chip, fp);
+ 		if (ret_l6 == -ENODEV) {
+@@ -611,6 +665,7 @@ static int parse_audio_format_rates_v2v3(struct snd_usb_audio *chip,
+ 		goto err_free;
+ 	}
+ 
++parse:
+ 	/* Call the triplet parser, and make sure fp->rate_table is NULL.
+ 	 * We just use the return value to know how many sample rates we
+ 	 * will have to deal with. */
