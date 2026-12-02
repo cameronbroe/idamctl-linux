@@ -37,15 +37,14 @@ IDAM active on iPad (00008103-001E744E14D3001E)
 
 ```sh
 sudo make install
-sudo usermod -aG idam "$USER"       # lets idamctl start its root units without sudo; log in again
-sudo reboot                         # or reload snd-usb-audio to load the patched module
+sudo usermod -aG idam "$USER"       # for use over SSH; desktop sessions don't need it
+sudo reboot                         # loads the patched module and applies the blacklist
 ```
 
 Optional:
 
 ```sh
 sudo make install-wireplumber       # clearer node name, no start-up silence
-sudo make install-blacklist-mfi     # only if unplugging still crashes (see below)
 ```
 
 ## Use
@@ -85,17 +84,18 @@ connected.
 - **One kernel at a time**: the module is built per kernel version. A kernel
   hook rebuilds it on kernel upgrades (needs network). If that fails, IDAM
   MIDI still works and audio doesn't (`/var/log/idamctl-dkms.log`).
-- **`apple_mfi_fastcharge` crash**: in testing, unplugging after a
-  configuration switch crashed that driver and stopped hotplug on the bus
-  until a reboot. idamctl unbinds it before switching. If it still happens,
-  `make install-blacklist-mfi`.
+- **`apple_mfi_fastcharge` is blacklisted**, so Apple devices charge at the
+  default USB current on this computer. Once the configuration changes under
+  that driver, its disconnect path crashes the kernel (and wedges the USB
+  port until a reboot); unbinding it first hangs usbmuxd instead. idamctl
+  refuses to switch while it is bound.
 - Any local user who can reach usbmuxd can send the enable request, and the
   root service then completes it. Starting `idam-select@`/`idam-release@`
-  directly (which `enable` and `disable` do when needed) is limited to the
-  `idam` group.
-- **usbmuxd can hang** if a configuration is selected while it is still
-  handling the previous change. idamctl sequences the switch to avoid this;
-  if it happens anyway, `sudo systemctl restart usbmuxd`.
+  without a password (which `enable` and `disable` do when needed) is allowed
+  for active local sessions and the `idam` group.
+- **usbmuxd can hang** if the device is unconfigured underneath it. If it
+  happens, `sudo systemctl restart usbmuxd` (idamctl does this itself when it
+  notices).
 
 ## Uninstall
 
