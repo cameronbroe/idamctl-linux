@@ -206,7 +206,8 @@ def run_root(unit_prefix: str, command: str, port: str) -> None:
             raise CliError(f"{command} failed; see the messages above")
         return
     unit = f"{unit_prefix}@{port}.service"
-    proc = subprocess.run(["systemctl", "start", unit], capture_output=True, text=True)
+    proc = subprocess.run(["systemctl", "start", "--no-ask-password", unit],
+                          capture_output=True, text=True)
     if proc.returncode != 0:
         err = proc.stderr.strip()
         if "access denied" in err.lower() or "interactive authentication" in err.lower():
