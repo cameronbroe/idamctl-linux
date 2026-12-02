@@ -176,6 +176,11 @@ def cmd_enable(args) -> int:
             raise CliError(
                 "the device did not come back offering IDAM; this iOS version or "
                 "model may not support it")
+    elif not st.idam_active:
+        # IDAM was already requested but nothing selected it (no re-enumeration
+        # to trigger udev, e.g. after usbmuxd restarted): finish it now.
+        print(f"IDAM is already on for {st.name}; selecting its USB configuration...")
+        run_root("idam-select", "select-if-offered", st.port)
 
     selected = wait_for(lambda: (s := state_of(udid)) and s.idam_active and s, args.timeout)
     if selected is None:
@@ -194,20 +199,26 @@ def cmd_enable(args) -> int:
     return 0
 
 
-def run_release(port: str) -> None:
+def run_root(unit_prefix: str, command: str, port: str) -> None:
+    """Run a root-side command: directly as root, else via its systemd unit (polkit)."""
     if os.geteuid() == 0:
-        if root.release(port) != 0:
-            raise CliError("could not switch the device back; see the messages above")
+        if root.COMMANDS[command](port) != 0:
+            raise CliError(f"{command} failed; see the messages above")
         return
-    unit = f"idam-release@{port}.service"
+    unit = f"{unit_prefix}@{port}.service"
     proc = subprocess.run(["systemctl", "start", unit], capture_output=True, text=True)
     if proc.returncode != 0:
         err = proc.stderr.strip()
         if "access denied" in err.lower() or "interactive authentication" in err.lower():
             raise CliError(
-                "not allowed to switch the device back: add yourself to the `idam` "
-                "group (and log in again), run with sudo, or unplug the device")
-        raise CliError(f"systemctl start {unit} failed: {err}")
+                f"not allowed to start {unit}: add yourself to the `idam` group "
+                "(and log in again), run with sudo, or unplug the device")
+        raise CliError(f"systemctl start {unit} failed: {err}\n"
+                       f"see: journalctl -u {unit}")
+
+
+def run_release(port: str) -> None:
+    run_root("idam-release", "release", port)
 
 
 def cmd_disable(args) -> int:

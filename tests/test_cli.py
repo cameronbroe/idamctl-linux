@@ -86,10 +86,24 @@ def test_enable_unsupported(fakesys, mux, capsys):
     assert "did not come back offering IDAM" in capsys.readouterr().err
 
 
-def test_enable_service_missing(fakesys, mux, capsys):
-    fakesys.add_device(config="4")            # offered, nobody selects it
+def test_enable_finishes_pending_request(fakesys, mux, monkeypatch, capsys):
+    fakesys.add_device(config="4")            # offered, never selected
+    started = []
+
+    def run_root(unit, command, port):
+        started.append((unit, command, port))
+        UsbDevice(port).set_configuration(5)
+        fakesys.add_card(4)
+    monkeypatch.setattr(cli, "run_root", run_root)
+    assert cli.main(["enable", "--timeout", "1"]) == 0
+    assert started == [("idam-select", "select-if-offered", "1-1")]
+    assert mux["set"] == []                   # no second enable request
+
+
+def test_enable_service_does_nothing(fakesys, mux, monkeypatch, capsys):
+    fakesys.add_device(config="4")
+    monkeypatch.setattr(cli, "run_root", lambda *a: None)
     assert cli.main(["enable", "--timeout", "0.05"]) == 1
-    assert mux["set"] == []
     assert "idam-select@1-1.service" in capsys.readouterr().err
 
 
@@ -122,11 +136,11 @@ def test_disable_when_off(fakesys, mux, capsys):
     assert "already off" in capsys.readouterr().out
 
 
-def test_run_release_permission_message(monkeypatch):
+def test_run_root_permission_message(monkeypatch):
     class Proc:
         returncode = 1
         stderr = "Failed to start idam-release@1-1.service: Access denied"
     monkeypatch.setattr(cli.os, "geteuid", lambda: 1000)
     monkeypatch.setattr(cli.subprocess, "run", lambda *a, **k: Proc())
     with pytest.raises(cli.CliError, match="`idam`"):
-        cli.run_release("1-1")
+        cli.run_root("idam-select", "select-if-offered", "1-1")
