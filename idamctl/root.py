@@ -27,10 +27,14 @@ SETTLE_TIMEOUT = 15.0
 POLL_SECONDS = 0.25
 VERIFY_SECONDS = 2.0
 ATTEMPTS = 3
-# usbmuxd deadlocked when the configuration was switched ~2 s after it had
-# attached the device. Wait until it has attached, then give it this long.
+# Unbinding apple-mfi-fastcharge (a generic-subclass device driver) makes the
+# kernel unconfigure the device. Selecting a configuration while usbmuxd was
+# still handling that removal deadlocked usbmuxd ("Cannot find device entry
+# while removing USB device"), so each configuration change waits for usbmuxd
+# to finish with the previous one.
 USBMUX_ATTACH_TIMEOUT = 10.0
-USBMUX_GRACE_SECONDS = 3.0
+USBMUX_DROP_TIMEOUT = 10.0
+USBMUX_GRACE_SECONDS = 1.0
 USBMUX_RECOVER_TIMEOUT = 10.0
 
 
@@ -64,14 +68,29 @@ def wait_for_usbmuxd(udid: str, timeout: float) -> bool | None:
         time.sleep(POLL_SECONDS)
 
 
-def ensure_usbmuxd_alive(port: str) -> None:
-    """Restart usbmuxd if it is running but no longer answers."""
-    if usbmuxd.is_responsive():
-        return
-    if not usbmuxd_active():
-        return      # not running at all; udev starts it when it is needed
-    log(f"{port}: usbmuxd stopped responding after the switch; restarting it")
+def wait_for_usbmuxd_drop(udid: str, timeout: float) -> bool:
+    """Poll until usbmuxd answers without listing the device (or isn't running)."""
+    deadline = time.monotonic() + timeout
+    while True:
+        seen = usbmuxd_sees(udid)
+        if seen is False or (seen is None and not usbmuxd_active()):
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(POLL_SECONDS)
+
+
+def ensure_usbmuxd_alive(port: str) -> bool:
+    """Restart usbmuxd if it is running but no longer answers.
+
+    Returns False if a restart was needed. A fresh usbmuxd puts the device back
+    on its own configuration, so that undoes whatever was just selected.
+    """
+    if usbmuxd.is_responsive() or not usbmuxd_active():
+        return True
+    log(f"{port}: usbmuxd stopped responding; restarting it")
     restart_usbmuxd()
+    return False
 
 
 def wait_until_settled(dev: UsbDevice) -> bool:
@@ -93,7 +112,11 @@ def wait_until_settled(dev: UsbDevice) -> bool:
 def switch_to(dev: UsbDevice, value: int) -> bool:
     for attempt in range(1, ATTEMPTS + 1):
         if dev.unbind_driver(MFI_FASTCHARGE):
-            log(f"{dev.port}: unbound {MFI_FASTCHARGE}")
+            log(f"{dev.port}: unbound {MFI_FASTCHARGE} (device unconfigured); "
+                "waiting for usbmuxd to drop it")
+            if not wait_for_usbmuxd_drop(dev.udid, USBMUX_DROP_TIMEOUT):
+                log(f"{dev.port}: usbmuxd still lists the device; switching anyway")
+            time.sleep(USBMUX_GRACE_SECONDS)
         dev.set_configuration(value)
         time.sleep(VERIFY_SECONDS)
         if not dev.exists():
@@ -136,19 +159,22 @@ def select_if_offered(port: str) -> int:
     if dev.active_configuration == idam:
         return 0
 
+    # Let usbmuxd finish attaching the re-enumerated device first, so the
+    # changes below don't land in the middle of its set-up.
     seen = wait_for_usbmuxd(dev.udid, USBMUX_ATTACH_TIMEOUT)
     if seen is None:
         log(f"{port}: usbmuxd is not responding; switching anyway")
     elif not seen:
         log(f"{port}: usbmuxd has not attached the device; switching anyway")
-    else:
-        time.sleep(USBMUX_GRACE_SECONDS)
     if not dev.exists():
         log(f"{port}: device went away")
         return 0
 
     ok = switch_to(dev, idam)
-    ensure_usbmuxd_alive(port)
+    if not ensure_usbmuxd_alive(port):
+        log(f"{port}: usbmuxd hung during the switch and was restarted, which "
+            "put the device back on its normal configuration")
+        return 1
     if ok:
         log(f"{port}: selected IDAM configuration {idam}")
         return 0

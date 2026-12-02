@@ -16,6 +16,7 @@ def no_waiting(monkeypatch):
     monkeypatch.setattr(root, "VERIFY_SECONDS", 0.0)
     monkeypatch.setattr(root, "USBMUX_ATTACH_TIMEOUT", 0.0)
     monkeypatch.setattr(root, "USBMUX_GRACE_SECONDS", 0.0)
+    monkeypatch.setattr(root, "USBMUX_DROP_TIMEOUT", 0.0)
     monkeypatch.setattr(root, "USBMUX_RECOVER_TIMEOUT", 0.0)
 
 
@@ -104,7 +105,7 @@ def test_bad_arguments(fakesys, argv):
     assert root.main(argv) == 2
 
 
-def test_select_restarts_hung_usbmuxd(fakesys, mux, monkeypatch):
+def test_select_restarts_hung_usbmuxd_and_reports_failure(fakesys, mux, monkeypatch):
     fakesys.add_device(config="4")
     real_set = UsbDevice.set_configuration
 
@@ -112,9 +113,43 @@ def test_select_restarts_hung_usbmuxd(fakesys, mux, monkeypatch):
         real_set(self, v)
         mux["devices"] = None           # usbmuxd deadlocks on the switch
     monkeypatch.setattr(UsbDevice, "set_configuration", set_and_hang)
-    assert root.main(["select-if-offered", "1-1"]) == 0
-    assert config() == 5
+    assert root.main(["select-if-offered", "1-1"]) == 1
     assert mux["restarts"] == 1
+
+
+def test_unbind_waits_for_usbmuxd_to_drop_device(fakesys, mux, monkeypatch):
+    """Unbinding mfi-fastcharge unconfigures the device; usbmuxd must finish
+    handling that before the IDAM configuration is selected."""
+    fakesys.add_device(config="4", driver="apple-mfi-fastcharge")
+    monkeypatch.setattr(root, "USBMUX_DROP_TIMEOUT", 5.0)
+    events = []
+    polls = {"n": 0}
+    real_unbind = UsbDevice.unbind_driver
+    real_set = UsbDevice.set_configuration
+
+    def unbind(self, name):
+        done = real_unbind(self, name)
+        if done:
+            events.append("unbind")
+        return done
+
+    def list_after_unbind(timeout=0):
+        if "unbind" in events:
+            polls["n"] += 1
+            if polls["n"] >= 3:          # usbmuxd needs a few polls to drop it
+                events.append("dropped") if "dropped" not in events else None
+                return []
+        return ["00008103-001E744E14D3001E"]
+
+    def set_config(self, v):
+        events.append(f"set {v}")
+        real_set(self, v)
+
+    monkeypatch.setattr(UsbDevice, "unbind_driver", unbind)
+    monkeypatch.setattr(usbmuxd, "list_usb_udids", list_after_unbind)
+    monkeypatch.setattr(UsbDevice, "set_configuration", set_config)
+    assert root.main(["select-if-offered", "1-1"]) == 0
+    assert events == ["unbind", "dropped", "set 5"]
 
 
 def test_select_leaves_healthy_usbmuxd_alone(fakesys, mux):
