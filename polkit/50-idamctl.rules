@@ -1,15 +1,26 @@
-// idamctl: let members of group "idam" start idam-select@<port>.service and
-// idam-release@<port>.service (used by `idamctl enable` / `disable`), and
-// nothing else. idam-select only acts if the device already offers IDAM.
+// idamctl: allow starting idam-select@<port>.service and
+// idam-release@<port>.service (used by `idamctl enable` / `disable`) without
+// a password, for users in an active local session or in group "idam" (e.g.
+// over SSH), and nothing else.
+//
+// Both units are harmless to start: idam-select only acts when the device is
+// already offering IDAM (which it does only after a request over usbmuxd), and
+// idam-release only switches an IDAM device back to its normal configuration.
+//
+// The local-session check matters because polkit may look at the calling
+// process's groups, which don't include "idam" until the user logs in again.
 polkit.addRule(function (action, subject) {
-    if (action.id !== "org.freedesktop.systemd1.manage-units" ||
-        !subject.isInGroup("idam")) {
+    if (action.id !== "org.freedesktop.systemd1.manage-units") {
         return polkit.Result.NOT_HANDLED;
     }
     var unit = action.lookup("unit");
     var verb = action.lookup("verb");
-    if (verb === "start" &&
-        /^idam-(select|release)@[0-9]+-[0-9]+(\.[0-9]+)*\.service$/.test(unit)) {
+    if (verb !== "start" ||
+        !/^idam-(select|release)@[0-9]+-[0-9]+(\.[0-9]+)*\.service$/.test(unit)) {
+        return polkit.Result.NOT_HANDLED;
+    }
+    if ((subject.local && subject.active) || subject.isInGroup("idam")) {
+        polkit.log("idamctl: allowing " + unit + " for " + subject.user);
         return polkit.Result.YES;
     }
     return polkit.Result.NOT_HANDLED;
