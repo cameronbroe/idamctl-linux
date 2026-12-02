@@ -15,8 +15,9 @@ from __future__ import annotations
 import asyncio
 
 from pymobiledevice3 import exceptions as pmd3
-from pymobiledevice3 import usbmux
 from pymobiledevice3.lockdown import create_using_usbmux
+
+from . import usbmuxd
 
 SERVICE = "com.apple.idamd"
 TIMEOUT = 10
@@ -26,20 +27,28 @@ class IdamError(Exception):
     """A failure with a message meant for the user."""
 
 
+UNRESPONSIVE = (
+    "usbmuxd is not responding (it can hang when a device switches USB "
+    "configuration); restart it with: sudo systemctl restart usbmuxd"
+)
+
+
 async def usb_udids() -> list[str]:
     """UDIDs of the devices usbmuxd currently serves over USB."""
     try:
-        devices = await usbmux.list_devices()
-    except pmd3.ConnectionFailedToUsbmuxdError as e:
-        raise IdamError("cannot reach usbmuxd; is it installed and running?") from e
-    return [d.serial for d in devices if d.is_usb]
+        return await asyncio.to_thread(usbmuxd.list_usb_udids)
+    except usbmuxd.Unresponsive as e:
+        raise IdamError(UNRESPONSIVE) from e
 
 
 async def _request(udid: str, request: dict, expect_reply: bool) -> dict:
+    # Check first: pymobiledevice3 has no timeout of its own on a hung usbmuxd.
+    await usb_udids()
     try:
-        lockdown = await create_using_usbmux(serial=udid, autopair=False)
-    except pmd3.ConnectionFailedToUsbmuxdError as e:
-        raise IdamError("cannot reach usbmuxd; is it installed and running?") from e
+        lockdown = await asyncio.wait_for(
+            create_using_usbmux(serial=udid, autopair=False), TIMEOUT)
+    except (pmd3.ConnectionFailedToUsbmuxdError, OSError, asyncio.TimeoutError) as e:
+        raise IdamError(UNRESPONSIVE) from e
     except pmd3.NoDeviceConnectedError as e:
         raise IdamError(f"usbmuxd does not see {udid}") from e
     except (pmd3.NotPairedError, pmd3.NotTrustedError, pmd3.InvalidHostIDError) as e:
