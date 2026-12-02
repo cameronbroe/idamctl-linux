@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "idamctl"
+version = "0.1.0"
+description = "Turn on an iPad's Inter-Device Audio and MIDI (IDAM) on Linux"
+requires-python = ">=3.10"
+dependencies = [
+    # Async API (11.x); used only for usbmuxd/lockdown access.
+    "pymobiledevice3~=11.69",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[project.scripts]
+idamctl = "idamctl.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["idamctl*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
