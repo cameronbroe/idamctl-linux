@@ -1,0 +1,147 @@
+ALSA: usb-audio: don't store the chip in the USB device's drvdata
+
+usb_audio_probe() stores the chip with dev_set_drvdata() on the
+usb_device, so that snd_usb_ctl_msg_quirk() can find it from the
+usb_device alone.  But snd-usb-audio is an interface driver: the
+usb_device's drvdata belongs to whatever USB device driver is bound to
+it.  That is normally usb_generic_driver, which leaves drvdata unused,
+but a specialised device driver such as apple-mfi-fastcharge keeps its
+own state there.
+
+With apple-mfi-fastcharge bound to an iPad, binding snd-usb-audio to
+the iPad's Inter-Device Audio interfaces replaces the driver's state
+with the chip.  On unplug, mfi_fc_disconnect() reads the chip as its
+own struct and calls power_supply_unregister() on chip->dev:
+
+  WARNING: ... at drivers/power/supply/power_supply_core.c:1711 power_supply_unregister+0xaa/0xc0
+  kernfs: can not remove 'powers', no directory
+  BUG: kernel NULL pointer dereference, address: 0000000000000010
+  RIP: 0010:devres_release_group+0x69/0x140
+   power_supply_remove_hwmon_sysfs+0x19/0x30
+   power_supply_unregister+0x5f/0xc0
+   mfi_fc_disconnect+0x24/0x60 [apple_mfi_fastcharge]
+
+The hub worker dies holding the device lock, and the port stays wedged
+until a reboot.
+
+Keep a list of chips of our own for snd_usb_ctl_msg_quirk() instead.
+Only the quirk flags are read, under a spinlock, and a chip is removed
+from the list when its card is freed, so a lookup never sees a freed
+chip (the drvdata pointer was left in place after disconnect).
+
+---
+diff --git a/sound/usb/card.c b/sound/usb/card.c
+index 9c411b8..551391d 100644
+--- a/sound/usb/card.c
++++ b/sound/usb/card.c
+@@ -119,6 +119,52 @@ static DEFINE_MUTEX(register_mutex);
+ static struct snd_usb_audio *usb_chip[SNDRV_CARDS];
+ static struct usb_driver usb_audio_driver;
+ 
++/*
++ * snd_usb_ctl_msg() is only given the usb_device, so its quirks look the
++ * chip up here.  The usb_device's own drvdata is not ours to use: we bind
++ * to interfaces, and the device may have a driver of its own (e.g.
++ * apple-mfi-fastcharge) whose drvdata we would overwrite.
++ *
++ * A chip stays listed from its first interface probe until the card is
++ * freed, and is read only under ctl_msg_lock, so a lookup never sees a
++ * freed chip.
++ */
++static DEFINE_SPINLOCK(ctl_msg_lock);
++static struct snd_usb_audio *ctl_msg_chips[SNDRV_CARDS];
++
++static void ctl_msg_chip_add(struct snd_usb_audio *chip)
++{
++	spin_lock(&ctl_msg_lock);
++	ctl_msg_chips[chip->index] = chip;
++	spin_unlock(&ctl_msg_lock);
++}
++
++static void ctl_msg_chip_remove(struct snd_usb_audio *chip)
++{
++	spin_lock(&ctl_msg_lock);
++	/* the slot may already belong to a newer chip */
++	if (ctl_msg_chips[chip->index] == chip)
++		ctl_msg_chips[chip->index] = NULL;
++	spin_unlock(&ctl_msg_lock);
++}
++
++/* quirk_flags of the chip bound to dev's interfaces, or 0 if there is none */
++unsigned int snd_usb_ctl_msg_quirk_flags(struct usb_device *dev)
++{
++	unsigned int flags = 0;
++	int i;
++
++	spin_lock(&ctl_msg_lock);
++	for (i = 0; i < SNDRV_CARDS; i++) {
++		if (ctl_msg_chips[i] && ctl_msg_chips[i]->dev == dev) {
++			flags = ctl_msg_chips[i]->quirk_flags;
++			break;
++		}
++	}
++	spin_unlock(&ctl_msg_lock);
++	return flags;
++}
++
+ /*
+  * disconnect streams
+  * called from usb_audio_disconnect()
+@@ -500,8 +546,7 @@ static void snd_usb_audio_free(struct snd_card *card)
+ 	snd_usb_midi_v2_free_all(chip);
+ 
+ 	mutex_destroy(&chip->mutex);
+-	if (!atomic_read(&chip->shutdown))
+-		dev_set_drvdata(&chip->dev->dev, NULL);
++	ctl_msg_chip_remove(chip);
+ }
+ 
+ static void usb_audio_make_shortname(struct usb_device *dev,
+@@ -864,7 +909,7 @@ static int usb_audio_probe(struct usb_interface *intf,
+ 		goto __error;
+ 	}
+ 
+-	dev_set_drvdata(&dev->dev, chip);
++	ctl_msg_chip_add(chip);
+ 
+ 	if (ignore_ctl_error)
+ 		chip->quirk_flags |= QUIRK_FLAG_IGNORE_CTL_ERROR;
+diff --git a/sound/usb/quirks.c b/sound/usb/quirks.c
+index 0da4ee9..a0278b3 100644
+--- a/sound/usb/quirks.c
++++ b/sound/usb/quirks.c
+@@ -1960,16 +1960,17 @@ void snd_usb_ctl_msg_quirk(struct usb_device *dev, unsigned int pipe,
+ 			   __u8 request, __u8 requesttype, __u16 value,
+ 			   __u16 index, void *data, __u16 size)
+ {
+-	struct snd_usb_audio *chip = dev_get_drvdata(&dev->dev);
++	unsigned int flags;
+ 
+-	if (!chip || (requesttype & USB_TYPE_MASK) != USB_TYPE_CLASS)
++	if ((requesttype & USB_TYPE_MASK) != USB_TYPE_CLASS)
+ 		return;
+ 
+-	if (chip->quirk_flags & QUIRK_FLAG_CTL_MSG_DELAY)
++	flags = snd_usb_ctl_msg_quirk_flags(dev);
++	if (flags & QUIRK_FLAG_CTL_MSG_DELAY)
+ 		msleep(20);
+-	else if (chip->quirk_flags & QUIRK_FLAG_CTL_MSG_DELAY_1M)
++	else if (flags & QUIRK_FLAG_CTL_MSG_DELAY_1M)
+ 		usleep_range(1000, 2000);
+-	else if (chip->quirk_flags & QUIRK_FLAG_CTL_MSG_DELAY_5M)
++	else if (flags & QUIRK_FLAG_CTL_MSG_DELAY_5M)
+ 		usleep_range(5000, 6000);
+ }
+ 
+diff --git a/sound/usb/usbaudio.h b/sound/usb/usbaudio.h
+index 158ec05..215ff31 100644
+--- a/sound/usb/usbaudio.h
++++ b/sound/usb/usbaudio.h
+@@ -138,6 +138,7 @@ struct snd_usb_audio_quirk {
+ 
+ int snd_usb_lock_shutdown(struct snd_usb_audio *chip);
+ void snd_usb_unlock_shutdown(struct snd_usb_audio *chip);
++unsigned int snd_usb_ctl_msg_quirk_flags(struct usb_device *dev);
+ 
+ extern bool snd_usb_use_vmalloc;
+ extern bool snd_usb_skip_validation;

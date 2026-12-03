@@ -74,7 +74,9 @@ connected.
 4. `snd-usb-audio` binds. The stock driver can't read the sample rate: the
    iPad stalls the UAC2 `GET RANGE` request unless its length is exactly
    right, so without the patch you would only get MIDI. The DKMS module in
-   `dkms/` is the distro's own `snd-usb-audio` with a fix for Apple devices.
+   `dkms/` is the distro's own `snd-usb-audio` with two patches: that fix,
+   and one that stops it overwriting `apple_mfi_fastcharge`'s data (see
+   Limitations).
 5. `idamctl enable` waits for the ALSA card and prints it.
 
 ## Limitations
@@ -85,10 +87,13 @@ connected.
   hook rebuilds it on kernel upgrades (needs network). If that fails, IDAM
   MIDI still works and audio doesn't (`/var/log/idamctl-dkms.log`).
 - **`apple_mfi_fastcharge` is blacklisted**, so Apple devices charge at the
-  default USB current on this computer. Once the configuration changes under
-  that driver, its disconnect path crashes the kernel (and wedges the USB
-  port until a reboot); unbinding it first hangs usbmuxd instead. idamctl
-  refuses to switch while it is bound.
+  default USB current on this computer. When the stock `snd-usb-audio` binds
+  to the iPad's audio interfaces, it stores its own data in the USB device's
+  driver data, which belongs to `apple_mfi_fastcharge`. Unplugging the iPad
+  then crashes the kernel in that driver's disconnect, and the USB port stays
+  wedged until a reboot. The patched module fixes this, but the stock one is
+  what loads if the DKMS build fails, so idamctl keeps the blacklist and
+  refuses to switch while the driver is bound.
 - Any local user who can reach usbmuxd can send the enable request, and the
   root service then completes it. Starting `idam-select@`/`idam-release@`
   without a password (which `enable` and `disable` do when needed) is allowed
@@ -115,6 +120,6 @@ side; run it with `sudo` to test it by hand.
 
 ## License
 
-GPL-3.0-or-later; see [LICENSE](LICENSE). The exception is the kernel patch in
-`dkms/patches/`, and the module built from it: they are derived from the Linux
-kernel and stay under the kernel's GPL-2.0-only license.
+GPL-3.0-or-later; see [LICENSE](LICENSE). The exceptions are the kernel patches
+in `dkms/patches/`, and the module built from them: they are derived from the
+Linux kernel and stay under the kernel's GPL-2.0-only license.
