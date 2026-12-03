@@ -49,6 +49,7 @@ install-dkms: check-root
 	install -m 0644 dkms/patches/*.patch $(PREFIX)/dkms/patches/
 	@if [ -z "$(NO_DKMS)" ]; then WORK=$(PREFIX)/dkms/build $(PREFIX)/dkms/install.sh; \
 	 else echo "NO_DKMS set: skipping the module build"; fi
+	@[ -n "$(NO_DKMS)" ] || dkms/reload-module.sh
 
 install-system: check-root
 	install -m 0644 udev/70-idamctl.rules $(UDEVDIR)/70-idamctl.rules
