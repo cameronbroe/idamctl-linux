@@ -112,3 +112,9 @@ make test        # unit tests against a fake sysfs and captured descriptors
 `IDAMCTL_SYSFS_ROOT` points every sysfs access at another directory, which the
 tests use. `python -m idamctl.root select-if-offered|release PORT` is the root
 side; run it with `sudo` to test it by hand.
+
+## License
+
+GPL-3.0-or-later; see [LICENSE](LICENSE). The exception is the kernel patch in
+`dkms/patches/`, and the module built from it: they are derived from the Linux
+kernel and stay under the kernel's GPL-2.0-only license.

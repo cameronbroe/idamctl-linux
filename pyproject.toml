@@ -1,11 +1,13 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "idamctl"
 version = "0.1.0"
 description = "Turn on an iPad's Inter-Device Audio and MIDI (IDAM) on Linux"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
 requires-python = ">=3.10"
 dependencies = [
     # Async API (11.x); used only for usbmuxd/lockdown access.
