@@ -55,10 +55,10 @@ def test_offered_gets_selected(fakesys):
     assert config() == 5
 
 
-def test_refuses_while_mfi_fastcharge_bound(fakesys):
+def test_selects_with_mfi_fastcharge_bound(fakesys):
     fakesys.add_device(config="4", driver="apple-mfi-fastcharge")
-    assert root.main(["select-if-offered", "1-1"]) == 1
-    assert config() == 4
+    assert root.main(["select-if-offered", "1-1"]) == 0
+    assert config() == 5
     assert (fakesys.drivers / "apple-mfi-fastcharge/unbind").read_text() == ""
 
 

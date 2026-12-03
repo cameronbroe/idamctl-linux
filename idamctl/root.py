@@ -18,17 +18,6 @@ import time
 from . import usbdesc, usbmuxd
 from .sysfs import UsbDevice, is_valid_port, same_udid
 
-# apple-mfi-fastcharge must not be bound when the configuration is switched:
-#  - once the configuration changed under it, its disconnect path (sysfs
-#    unbind or unplug) crashes (NULL dereference in power_supply_unregister),
-#    killing the caller while it holds the device lock, so the port is
-#    wedged until a reboot;
-#  - unbinding it beforehand unconfigures the device under usbmuxd, which
-#    deadlocks usbmuxd ("Cannot find device entry while removing USB device").
-# So idamctl requires the driver to be blacklisted (make install does this)
-# and refuses to switch while it is bound.
-MFI_FASTCHARGE = "apple-mfi-fastcharge"
-
 SETTLE_SECONDS = 2.0     # configuration must be unchanged this long (usbmuxd done)
 SETTLE_TIMEOUT = 15.0
 POLL_SECONDS = 0.25
@@ -133,12 +122,6 @@ def select_if_offered(port: str) -> int:
     if dev.active_configuration == idam:
         log(f"{port}: IDAM configuration {idam} already active")
         return 0
-
-    if dev.driver() == MFI_FASTCHARGE:
-        log(f"{port}: {MFI_FASTCHARGE} is bound; refusing to switch (it crashes on "
-            "disconnect afterwards). Blacklist apple_mfi_fastcharge (make install "
-            "does this) and reboot.")
-        return 1
 
     log(f"{port}: IDAM configuration {idam} offered; waiting for usbmuxd to settle")
     if not wait_until_settled(dev):

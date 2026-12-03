@@ -27,8 +27,8 @@ install: check-root install-python install-dkms install-system
 	@echo "idamctl installed."
 	@echo " - Add yourself to the '$(GROUP)' group (then log in again) to use"
 	@echo "   'idamctl disable' without sudo:  sudo usermod -aG $(GROUP) \$$USER"
-	@echo " - Reboot to load the patched snd-usb-audio and to keep"
-	@echo "   apple_mfi_fastcharge (now blacklisted) from binding to Apple devices."
+	@echo " - If snd-usb-audio was in use (see the message above), reboot to"
+	@echo "   load the patched module."
 	@echo " - Then: idamctl enable"
 
 check-root:
@@ -53,7 +53,7 @@ install-dkms: check-root
 
 install-system: check-root
 	install -m 0644 udev/70-idamctl.rules $(UDEVDIR)/70-idamctl.rules
-	install -m 0644 modprobe/idamctl-blacklist-mfi.conf $(MODPROBEDIR)/
+	rm -f $(MODPROBEDIR)/idamctl-blacklist-mfi.conf    # from older versions
 	for u in idam-select@.service idam-release@.service; do \
 		$(SUBST) systemd/$$u > $(UNITDIR)/$$u && chmod 0644 $(UNITDIR)/$$u; done
 	getent group $(GROUP) >/dev/null || groupadd --system $(GROUP)

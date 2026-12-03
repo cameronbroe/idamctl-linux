@@ -38,7 +38,7 @@ IDAM active on iPad (00008103-001E744E14D3001E)
 ```sh
 sudo make install
 sudo usermod -aG idam "$USER"       # for use over SSH; desktop sessions don't need it
-sudo reboot                         # loads the patched module and applies the blacklist
+sudo reboot                         # only if make install says snd-usb-audio was in use
 ```
 
 Optional:
@@ -86,14 +86,12 @@ connected.
 - **One kernel at a time**: the module is built per kernel version. A kernel
   hook rebuilds it on kernel upgrades (needs network). If that fails, IDAM
   MIDI still works and audio doesn't (`/var/log/idamctl-dkms.log`).
-- **`apple_mfi_fastcharge` is blacklisted**, so Apple devices charge at the
-  default USB current on this computer. When the stock `snd-usb-audio` binds
-  to the iPad's audio interfaces, it stores its own data in the USB device's
-  driver data, which belongs to `apple_mfi_fastcharge`. Unplugging the iPad
-  then crashes the kernel in that driver's disconnect, and the USB port stays
+- **Don't use IDAM with the stock `snd-usb-audio` while `apple_mfi_fastcharge`
+  is loaded.** The stock module stores its own data in the USB device's driver
+  data, which belongs to `apple_mfi_fastcharge`; unplugging the iPad then
+  crashes the kernel in that driver's disconnect, and the USB port stays
   wedged until a reboot. The patched module fixes this, but the stock one is
-  what loads if the DKMS build fails, so idamctl keeps the blacklist and
-  refuses to switch while the driver is bound.
+  what loads if the DKMS build fails.
 - Any local user who can reach usbmuxd can send the enable request, and the
   root service then completes it. Starting `idam-select@`/`idam-release@`
   without a password (which `enable` and `disable` do when needed) is allowed

@@ -163,13 +163,6 @@ def cmd_enable(args) -> int:
         print_active(st)
         return 0
 
-    if dev.driver() == root.MFI_FASTCHARGE:
-        raise CliError(
-            "apple_mfi_fastcharge is bound to this device, and it crashes the kernel "
-            "if the USB configuration changes under it. Blacklist it (`sudo make "
-            "install` does) and reboot, or unplug the device, run `sudo modprobe -r "
-            "apple_mfi_fastcharge` and plug it back in.")
-
     if st.idam is None:
         async def send() -> None:
             if not await wait_for_usbmuxd(udid, args.timeout):
@@ -203,8 +196,8 @@ def cmd_enable(args) -> int:
             "IDAM is active but no ALSA card appeared: is the patched snd-usb-audio "
             "loaded? Check `modinfo -n snd-usb-audio` and `journalctl -k`.")
 
-    # idam-select may still be working (unbinding apple-mfi-fastcharge and
-    # re-selecting, or recovering usbmuxd); only report once it has finished.
+    # idam-select may still be working (re-selecting after a revert, or
+    # recovering usbmuxd); only report once it has finished.
     unit = f"idam-select@{final.port}.service"
     wait_for(lambda: not unit_busy(unit), 3 * args.timeout)
     final = state_of(udid)

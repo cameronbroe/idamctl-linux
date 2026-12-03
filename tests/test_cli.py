@@ -169,10 +169,3 @@ def test_enable_waits_for_select_unit_and_detects_revert(fakesys, mux, monkeypat
     monkeypatch.setattr(cli, "run_root", run_root)
     assert cli.main(["enable", "--timeout", "1"]) == 1
     assert "did not stay active" in capsys.readouterr().err
-
-
-def test_enable_refuses_while_mfi_fastcharge_bound(fakesys, mux, capsys):
-    fakesys.add_device(config="4", blob=not_offered_blob(), driver="apple-mfi-fastcharge")
-    assert cli.main(["enable"]) == 1
-    assert mux["set"] == []                    # never asked the device
-    assert "Blacklist it" in capsys.readouterr().err
